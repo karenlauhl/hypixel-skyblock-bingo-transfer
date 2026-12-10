@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bingo Transfer Planner</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
   <main>
@@ -32,7 +32,7 @@
       <label>Coins on Bingo (purse + bank; leave blank to read from the API)
         <input id="coins" type="text" inputmode="decimal" placeholder="e.g. 15000000 or 15m" spellcheck="false">
       </label>
-      <label class="check"><input type="checkbox" id="sellRest" checked> Plan as if I sell everything I don't carry to NPCs first (more coins for Titanic bottles)</label>
+      <label class="check"><input type="checkbox" id="sellRest" checked> Plan as if I sell everything I don't carry to NPCs first (more coins to spend at NPCs)</label>
       <details>
         <summary>What you can buy on Bingo with your coins (<span id="shopCount">loading…</span>)</summary>
         <p>Coins don't transfer, so the planner spends them at NPCs on items that sell well on main.
@@ -77,13 +77,17 @@
     <section id="results" hidden>
       <p id="summary"></p>
       <h2>Carry these 10 slots</h2>
+      <div class="chest-gui">
+        <div class="chest-title">Bingo Transfer</div>
+        <div id="chest" class="chest"></div>
+      </div>
       <table>
         <thead><tr><th>#</th><th>Item</th><th class="num">Each</th><th class="num">Slot value</th><th>Price from</th></tr></thead>
         <tbody id="slots"></tbody>
       </table>
       <p id="soulbound" class="muted"></p>
       <h2>Left behind</h2>
-      <p class="muted">Sell these to NPCs on Bingo before it ends. The coins go into Titanic bottles.</p>
+      <p class="muted">Sell these to NPCs on Bingo before it ends, then spend the coins on the NPC items above.</p>
       <table>
         <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Value on main</th><th class="num">NPC sells for</th></tr></thead>
         <tbody id="rest"></tbody>
@@ -98,6 +102,6 @@
         Not affiliated with Hypixel or Mojang.</p>
     </footer>
   </main>
-  <script src="app.js"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

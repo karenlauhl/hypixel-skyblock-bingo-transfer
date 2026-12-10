@@ -20,9 +20,12 @@ How the pick works:
      median auction sale price (not lowest BIN, which thin listings inflate).
   3. For each item, consider every compression path (docs/data/compress.json, built from the NEU
      recipe repo), e.g. Enchanted Diamond -> Enchanted Diamond Block. Compressing saves slots but can lose value.
-  4. Leftover coins become a "coin sink" item (default: Titanic Experience Bottle from the
-     Mage Emissary, 64 per slot).
-  5. A group knapsack chooses tiers and stacks so the 10 slots hold the most value.
+  4. Coins don't transfer, so they're spent at NPCs on items from docs/data/npc_shop.json (every
+     coins-only NPC item worth carrying: shards, Titanic bottles, Abiphones...). Items the profile
+     hasn't unlocked (skills, slayers, HotM, islands, Crimson Isle faction) and auction items that
+     sell too rarely are skipped. By default everything not carried is sold to NPCs first for more coins.
+  5. Every split of the 10 slots between held items and bought items is tried; a group knapsack
+     chooses tiers and stacks so the slots hold the most value.
 
 Only needs `requests`.
 """
@@ -30,13 +33,9 @@ import argparse, base64, gzip, io, json, os, re, struct, sys, time, zipfile
 
 import requests
 
-UA = {"User-Agent": "bingo-transfer-model/1.1"}
+UA = {"User-Agent": "bingo-transfer-model/1.2"}
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache")
 SLOTS = 10
-
-# Leftover-coin sink. Titanic Experience Bottle: Mage Emissary (Crimson Isle, Mage faction),
-# 750k base, up to 20% off with Mage reputation. Set cost to 0 to disable.
-COIN_SINK = {"id": "TITANIC_EXP_BOTTLE", "cost": 712_500}
 
 
 # ---------------------------------------------------------------- HTTP / data sources
@@ -182,7 +181,70 @@ def read_bingo_profile(username, api_key):
         if n:
             holdings[sid] = holdings.get(sid, 0) + int(n)
     coins = (me.get("currencies") or {}).get("coin_purse", 0) + (bingo.get("banking") or {}).get("balance", 0)
-    return holdings, skipped, coins
+    return holdings, skipped, coins, read_unlocks(me)
+
+
+# ---------------------------------------------------------------- what the player has unlocked
+
+# cumulative skill XP for levels 1..60, and HotM tiers 1..10
+SKILL_XP = [0, 50, 175, 375, 675, 1175, 1925, 2925, 4425, 6425, 9925, 14925, 22425, 32425, 47425, 67425, 97425, 147425,
+            222425, 322425, 522425, 822425, 1222425, 1722425, 2322425, 3022425, 3822425, 4722425, 5722425, 6822425,
+            8022425, 9322425, 10722425, 12222425, 13822425, 15522425, 17322425, 19222425, 21222425, 23322425, 25522425,
+            27822425, 30222425, 32722425, 35322425, 38072425, 40972425, 44072425, 47472425, 51172425, 55172425,
+            59472425, 64072425, 68972425, 74172425, 79672425, 85472425, 91572425, 97972425, 104672425, 111672425]
+HOTM_XP = [0, 0, 3000, 12000, 37000, 97000, 197000, 347000, 557000, 847000, 1247000]
+SLAYER_NAMES = {"wolf": "Wolf", "spider": "Tarantula", "zombie": "Revenant", "enderman": "Voidgloom",
+                "blaze": "Inferno", "vampire": "Riftstalker"}
+
+
+def level_for(xp, table):
+    lvl = 0
+    while lvl + 1 < len(table) and xp >= table[lvl + 1]:
+        lvl += 1
+    return lvl
+
+
+def read_unlocks(me):
+    pd = me.get("player_data") or {}
+    skills = {k[6:]: level_for(v, SKILL_XP) for k, v in (pd.get("experience") or {}).items() if k.startswith("SKILL_")}
+    slayers = {}
+    for boss, d in ((me.get("slayer") or {}).get("slayer_bosses") or {}).items():
+        lv = [int(m.group(1)) for k in (d.get("claimed_levels") or {}) if (m := re.match(r"level_(\d+)$", k))]
+        slayers[boss] = max(lv, default=0)
+    visited = pd.get("visited_modes")
+    return {"skills": skills, "slayers": slayers,
+            "hotm": level_for((me.get("mining_core") or {}).get("experience") or 0, HOTM_XP),
+            "islands": set(visited) if isinstance(visited, list) else None,  # None: the profile doesn't say
+            "faction": (me.get("nether_island_player_data") or {}).get("selected_faction") or ""}
+
+
+def lock_reason(s, u):
+    """Why this player can't buy shop item s, or "" if nothing known blocks it (u=None: unknown)."""
+    if not u:
+        return ""
+    why = []
+    for r in s.get("req") or []:
+        t = r.get("type")
+        if t == "SKILL" and u["skills"].get(r["skill"], 0) < r["level"]:
+            why.append(f"{r['skill'].title()} {r['level']} (you: {u['skills'].get(r['skill'], 0)})")
+        elif t == "SLAYER" and u["slayers"].get(r["slayer_boss_type"], 0) < r["level"]:
+            b = r["slayer_boss_type"]
+            why.append(f"{SLAYER_NAMES.get(b, b)} Slayer {r['level']} (you: {u['slayers'].get(b, 0)})")
+        elif t == "HEART_OF_THE_MOUNTAIN" and u["hotm"] < r["tier"]:
+            why.append(f"HotM {r['tier']} (you: {u['hotm']})")
+        elif t not in ("SKILL", "SLAYER", "HEART_OF_THE_MOUNTAIN"):
+            why.append(f"{t} (can't check)")
+    w = s.get("where")
+    if u["islands"] is not None and w and w != "hub" and w not in u["islands"]:
+        why.append(f"visit {w} first")
+    npc = s.get("npc", "")
+    if npc.startswith("Mage Emissary") and u["faction"] and u["faction"] != "mages":
+        why.append("Mage faction")
+    if npc.startswith("Barbarian Emissary") and u["faction"] and u["faction"] != "barbarians":
+        why.append("Barbarian faction")
+    if "Emissary" in npc and not u["faction"]:
+        why.append("pick a Crimson Isle faction")
+    return "needs " + ", ".join(why) if why else ""
 
 
 # ---------------------------------------------------------------- pricing / compression / knapsack
@@ -207,6 +269,10 @@ class Market:
 
     def soulbound(self, iid):
         return bool((self.meta.get(iid) or {}).get("soulbound"))
+
+    def npc(self, iid):
+        """What an NPC pays for one (0 if it can't be sold to NPCs)."""
+        return (self.meta.get(iid) or {}).get("npc_sell_price") or 0
 
 
 COMPRESS_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "data", "compress.json")
@@ -243,12 +309,14 @@ def compression_map(neu=None, bz=None):
     return up
 
 
-def split(m, iid, qty):
+def split(m, iid, qty, base=None, per=1):
+    """Stacks of qty iid. base/per: which held item they're made from, and how many of it one unit uses."""
     st, (v, src) = m.stack(iid), m.unit(iid)
     out = []
     while qty > 0:
         c = min(st, qty)
-        out.append({"item": iid, "count": c, "unit": round(v), "value": round(v * c), "price": src})
+        out.append({"item": iid, "count": c, "unit": round(v), "value": round(v * c), "price": src,
+                    "base": base or iid, "per": per})
         qty -= c
     return out
 
@@ -257,36 +325,140 @@ def tier_options(m, item, qty, up, max_depth=5):
     """Every compression path for one item; each option = all stacks you'd hold on that path."""
     options = []
 
-    def walk(cur, q, rem, depth):
-        stacks = [s for it, n in rem for s in split(m, it, n)] + split(m, cur, q)
+    def walk(cur, q, per, rem, depth):
+        stacks = [s for it, n, p in rem for s in split(m, it, n, item, p)] + split(m, cur, q, item, per)
         options.append(sorted(stacks, key=lambda s: -s["value"]))
         if depth >= max_depth:
             return
         for parent, ratio in up.get(cur, []):
             if q >= ratio:
                 made = int(q // ratio)
-                walk(parent, made, rem + [(cur, int(round(q - made * ratio)))], depth + 1)
+                walk(parent, made, per * ratio, rem + [(cur, int(round(q - made * ratio)), per)], depth + 1)
 
-    walk(item, int(qty), [], 0)
+    walk(item, int(qty), 1, [], 0)
     return options
 
 
-def best_slots(m, holdings, coins, up, slots=SLOTS):
+def best_slots(m, holdings, up, slots=SLOTS, adj=0):
+    """Group knapsack over held items. adj > 0: a stack scores its value minus adj x the NPC coins
+    its items would have sold for (used when the rest is sold to NPCs to buy shop items)."""
+    def score(s):
+        return s["value"] - (adj * m.npc(s["base"]) * s["count"] * s["per"] if adj else 0)
+
     groups = [tier_options(m, i, q, up) for i, q in holdings.items() if q > 0 and not m.soulbound(i)]
-    if COIN_SINK["cost"] and coins >= COIN_SINK["cost"]:
-        groups.append([split(m, COIN_SINK["id"], int(coins // COIN_SINK["cost"]))])
-    best = [(0, [])] * (slots + 1)  # best[s] = (value, stacks) using at most s slots
+    best = [(0, [])] * (slots + 1)  # best[s] = (score, stacks) using at most s slots
     for opts in groups:
         new = list(best)
         for stacks in opts:
+            stacks = sorted(stacks, key=lambda s: -score(s))
             run = 0
             for take in range(1, min(slots, len(stacks)) + 1):
-                run += stacks[take - 1]["value"]
+                run += score(stacks[take - 1])
+                if run <= 0:
+                    continue
                 for s in range(take, slots + 1):
                     if best[s - take][0] + run > new[s][0]:
                         new[s] = (best[s - take][0] + run, best[s - take][1] + stacks[:take])
         best = new
     return sorted(best[slots][1], key=lambda s: -s["value"])
+
+
+def leftover(holdings, pick):
+    """What is still held on Bingo after carrying the picked stacks."""
+    used = {}
+    for s in pick:
+        if not s.get("buy"):
+            used[s["base"]] = used.get(s["base"], 0) + s["count"] * s["per"]
+    return {i: n for i, q in holdings.items() if (n := round(q - used.get(i, 0))) > 0}
+
+
+def npc_value(m, left):
+    return sum(m.npc(i) * q for i, q in left.items() if not m.soulbound(i))
+
+
+def fill_shop(m, shop, budget, k, lam):
+    """Fill k slots with NPC items bought for at most `budget` coins. lam = what a coin is worth on main:
+    each slot takes the item with the highest count x (value - lam x cost)."""
+    out, copies = [], {}
+    for _ in range(k):
+        best = None
+        for s in shop:
+            unit, src = m.unit(s["id"])
+            st = m.stack(s["id"])
+            if not unit or unit <= 0 or (st == 1 and copies.get(s["id"], 0) >= s["maxCopies"]):
+                continue
+            c = min(st, int(budget // s["cost"]))
+            if c <= 0:
+                continue
+            sc = c * (unit - lam * s["cost"])
+            if best is None or sc > best[0]:
+                best = (sc, s, c, unit, src)
+        if best is None or best[0] <= 0:
+            break
+        _, s, c, unit, src = best
+        out.append({"item": s["id"], "count": c, "unit": round(unit), "value": round(unit * c), "price": src,
+                    "base": None, "per": 1, "buy": s})
+        budget -= c * s["cost"]
+        copies[s["id"]] = copies.get(s["id"], 0) + 1
+    return out
+
+
+def plan(m, holdings, coins, up, shop, sell_rest=True):
+    """Up to 10 slots split between held items and NPC items bought with the coins (plus, if sell_rest,
+    the coins from selling everything not carried). Tries every split and a range of coin values."""
+    def total(a):
+        return sum(s["value"] for s in a)
+
+    lams = sorted({l for l in [0, .5, .75, 1, 1.25, 1.5, 2] +
+                   [round(m.unit(s["id"])[0] / s["cost"] * 20) / 20 for s in shop] if 0 <= l <= 3})
+    cache = {}
+
+    def held(slots, adj):
+        if (slots, adj) not in cache:
+            h = best_slots(m, holdings, up, slots, adj)
+            cache[slots, adj] = (h, npc_value(m, leftover(holdings, h)) if sell_rest else 0)
+        return cache[slots, adj]
+
+    best = None
+    for k in range(SLOTS + 1 if shop else 1):
+        for lam in lams if shop else [0]:
+            h, sale = held(SLOTS - k, lam if sell_rest else 0)
+            for l2 in {lam, 0}:
+                buys = fill_shop(m, shop, coins + sale, k, l2)
+                v = total(h) + total(buys)
+                if best is None or v > best[0]:
+                    best = (v, sorted(h + buys, key=lambda s: -s["value"]), sale)
+    _, pick, sale = best
+    spent = sum(s["count"] * s["buy"]["cost"] for s in pick if s.get("buy"))
+    return {"pick": pick, "sale": sale, "total": coins + sale, "spent": spent}
+
+
+def load_shop(unlocks=None, min_daily=10, skip=(), prices=None, log=print):
+    """docs/data/npc_shop.json filtered to what this player can buy and what sells often enough.
+    prices: {item_id: your cost} to change a listed price or add an item that isn't listed."""
+    with open(NPC_SHOP_JSON) as f:
+        cat = json.load(f)["items"]
+    shop, locked = [], 0
+    skip = {s.upper() for s in skip}
+    for s in cat:
+        if s["id"] in skip or (s["src"] == "auction" and s["perDay"] < min_daily):
+            continue
+        if lock_reason(s, unlocks):
+            locked += 1
+            continue
+        # at most one copy of an auction item per 5 daily sales, so you aren't stuck listing a pile of them
+        shop.append({**s, "maxCopies": SLOTS if s["src"] == "bazaar" else max(1, min(SLOTS, int(s["perDay"] // 5)))})
+    for iid, cost in (prices or {}).items():
+        iid = iid.upper()
+        hit = next((s for s in shop if s["id"] == iid), None)
+        if hit:
+            hit["cost"] = cost
+        elif not any(s["id"] == iid for s in cat) and iid not in skip:
+            shop.append({"id": iid, "npc": "the NPC you named", "where": "", "cost": cost, "value": 0,
+                         "src": "", "perDay": 1, "maxCopies": SLOTS})
+    if locked:
+        log(f"Skipped {locked} NPC items this profile hasn't unlocked (use --all to include them).")
+    return shop
 
 
 # ---------------------------------------------------------------- CLI
@@ -372,7 +544,17 @@ def main():
     ap.add_argument("--api-key", default=os.environ.get("HYPIXEL_API_KEY"))
     ap.add_argument("--holdings", help="JSON {item_id: qty} instead of reading a profile")
     ap.add_argument("--coins", type=float, help="override coins (purse+bank)")
-    ap.add_argument("--sink-cost", type=float, help="your Titanic Exp Bottle price (rep discount), 0 = off")
+    ap.add_argument("--price", action="append", default=[], metavar="ID=COST",
+                    help="your price for an NPC item, e.g. TITANIC_EXP_BOTTLE=712500 (Mage rep discount); "
+                         "adds the item if it isn't on the list. Repeatable")
+    ap.add_argument("--skip", action="append", default=[], metavar="ID",
+                    help="don't buy this NPC item (e.g. a shop you can't use). Repeatable")
+    ap.add_argument("--min-daily", type=float, default=10,
+                    help="skip auction items that sell fewer than this many per day (default 10)")
+    ap.add_argument("--all", action="store_true", help="also buy NPC items the profile hasn't unlocked")
+    ap.add_argument("--no-shop", action="store_true", help="don't buy anything from NPCs")
+    ap.add_argument("--keep-rest", action="store_true",
+                    help="don't plan on selling everything not carried to NPCs first")
     ap.add_argument("--json", help="write the result to this file")
     ap.add_argument("--rank", action="store_true")
     ap.add_argument("--rebuild-recipes", action="store_true",
@@ -397,14 +579,19 @@ def main():
         print(f"Wrote {COMPRESS_JSON} ({len(up)} items).")
         if not (a.username or a.holdings):
             return
-    if a.sink_cost is not None:
-        COIN_SINK["cost"] = a.sink_cost
+    prices = {}
+    for p in a.price:
+        iid, _, cost = p.partition("=")
+        try:
+            prices[iid.strip()] = float(cost)
+        except ValueError:
+            ap.error(f"--price wants ID=COST, got {p!r}")
 
-    skipped = {}
+    skipped, unlocks = {}, None
     if a.username:
         if not a.api_key:
             sys.exit("Set HYPIXEL_API_KEY or pass --api-key to read a profile.")
-        holdings, skipped, coins = read_bingo_profile(a.username, a.api_key)
+        holdings, skipped, coins, unlocks = read_bingo_profile(a.username, a.api_key)
     elif a.holdings:
         holdings, coins = json.load(open(a.holdings)), 0
     else:
@@ -414,19 +601,34 @@ def main():
 
     m = Market(bz, load_item_meta())
     up = compression_map(load_neu(), bz) if a.rebuild_recipes else compression_map()
-    pick = best_slots(m, holdings, coins, up)
+    shop = [] if a.no_shop else load_shop(None if a.all else unlocks, a.min_daily, a.skip, prices)
+    if shop and unlocks is None and not a.all:
+        print("No profile read, so NPC unlocks aren't checked: --skip anything you can't buy.")
+    for s in shop:  # auction prices from the catalog snapshot, so Coflnet isn't asked again for each one
+        if s["src"] == "auction":
+            t, _, tier = s["id"].partition("|")
+            _cofl.setdefault(f"{t}?Rarity={tier}" if tier else t, (s["value"], s["perDay"]))
+    res = plan(m, holdings, coins, up, shop, not a.keep_rest)
+    pick = res["pick"]
     total = sum(s["value"] for s in pick)
     who = a.username or "holdings"
-    print(f"{who}: best {SLOTS} slots to carry, worth ~{total/1e6:,.1f}M on main "
-          f"(coins on Bingo: {coins/1e6:,.1f}M)")
+    print(f"{who}: best {SLOTS} slots to carry, worth ~{total/1e6:,.1f}M on main")
+    if res["sale"]:
+        print(f"Coins on Bingo {coins/1e6:,.2f}M + {res['sale']/1e6:,.2f}M from selling everything left behind "
+              f"to NPCs = {res['total']/1e6:,.2f}M; {res['spent']/1e6:,.2f}M of it spent at NPCs.")
+    else:
+        print(f"Coins on Bingo {coins/1e6:,.2f}M; {res['spent']/1e6:,.2f}M of it spent at NPCs.")
     for i, s in enumerate(pick, 1):
-        print(f"{i:2d}. {s['count']:>3d} x {s['item']:38s} @ {s['unit']:>12,} = {s['value']/1e6:8.2f}M  [{s['price']}]")
+        b = s.get("buy")
+        how = (f"buy from {b['npc'].replace(' (NPC)', '')}" + (f" ({b['where']})" if b.get("where") else "") +
+               f" for {b['cost']:,.0f} each, sells on {s['price']}") if b else s["price"]
+        print(f"{i:2d}. {s['count']:>3d} x {s['item']:38s} @ {s['unit']:>12,} = {s['value']/1e6:8.2f}M  [{how}]")
     if skipped:
         print(f"Skipped {len(skipped)} soulbound item types.")
     if a.json:
         with open(a.json, "w") as f:
-            json.dump({"player": who, "coins": coins, "total": total, "slots": pick,
-                       "soulbound_skipped": skipped}, f, indent=2)
+            json.dump({"player": who, "coins": coins, "npc_sale": res["sale"], "spent": res["spent"],
+                       "total": total, "slots": pick, "soulbound_skipped": skipped}, f, indent=2)
 
 
 if __name__ == "__main__":

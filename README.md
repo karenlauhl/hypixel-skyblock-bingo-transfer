@@ -35,19 +35,25 @@ export HYPIXEL_API_KEY=...            # https://developer.hypixel.net
 python bingo_transfer.py <username>   # reads that player's current Bingo profile
 ```
 
-Illustrative output (made-up holdings):
+The command line plans the same way as the website: it buys from the whole NPC list, checks unlocks against the profile, and sells everything not carried to NPCs first.
+
+Example output (live prices from 10 Dec 2026, made-up holdings):
 ```
-someplayer: best 10 slots to carry, worth ~48.3M on main (coins on Bingo: 15.2M)
- 1.  21 x TITANIC_EXP_BOTTLE   @ 584,889 = 12.28M  [bazaar]
- 2.   1 x SCYTHE_BLADE         @ 7,000,000 = 7.00M [ah]
- 3.  20 x ENCHANTED_DIAMOND_BLOCK @ 202,187 = 4.04M [bazaar]
+holdings: best 10 slots to carry, worth ~37.0M on main
+Coins on Bingo 15.00M + 4.19M from selling everything left behind to NPCs = 19.19M; 19.19M of it spent at NPCs.
+ 1.  31 x SHARD_GECKO      @   800,000 = 24.80M  [buy from Kiara (foraging_2) for 600,000 each, sells on bazaar]
+ 2.   6 x SUMMONING_EYE    @ 1,275,290 =  7.65M  [bazaar]
+ 3.   1 x WOLF_FUR_MIXIN   @   950,000 =  0.95M  [buy from Bartender (hub) for 150,000 each, sells on ah]
  ...
 ```
 
-Other modes:
-- `--holdings file.json --coins N` runs offline from a hand-written `{item_id: qty}` file.
+Other options:
+- `--holdings file.json --coins N` runs offline from a hand-written `{item_id: qty}` file. No profile is read, so unlocks aren't checked: use `--skip` for anything you can't buy.
+- `--price ID=COST` sets your own price for an NPC item, e.g. `--price TITANIC_EXP_BOTTLE=712500` after the Mage reputation discount. An item that isn't on the list gets added. Repeatable.
+- `--skip ID` never buys that item. Repeatable.
+- `--min-daily N` skips auction items that sell fewer than N a day (default 10).
+- `--all` also buys items the profile hasn't unlocked. `--no-shop` buys nothing. `--keep-rest` doesn't plan on selling the leftovers to NPCs.
 - `--rank` prints the value-per-slot leaderboard from live bazaar prices.
-- `--sink-cost N` sets your Titanic Exp Bottle price after your Mage reputation discount (`0` turns the coin sink off).
 - `--json out.json` saves the result.
 - `--rebuild-recipes` regenerates `docs/data/compress.json` from the NEU repo. The website uses the same file.
 - `--rebuild-npc-shop` regenerates `docs/data/npc_shop.json`, the website's list of NPC items worth buying, using live bazaar prices and Coflnet medians. It takes a few minutes.
@@ -61,18 +67,17 @@ Other modes:
 1. It reads the player's Bingo profile from the Hypixel API: inventory, ender chest, backpacks, wardrobe, equipment, bags, sacks, purse and bank. It drops Soulbound items, using both the item lore and Hypixel's item flags.
 2. It prices each item as it would sell on a main profile. That's the bazaar instant-sell price, or else **Coflnet's median auction sale price**. It doesn't use lowest BIN, because thin listings inflate it.
 3. For every item, it considers each compression tier from the [NEU repo](https://github.com/NotEnoughUpdates/NotEnoughUpdates-REPO) recipes. Compressing saves slots but can lose value. For example, raw Mutton is currently worth more than Enchanted Mutton.
-4. Leftover coins become **Titanic Experience Bottles**. The Mage Emissary on the Crimson Isle sells them to the Mage faction for 750k minus up to 20% with reputation. They sell for about 585k on the bazaar and fit 64 to a slot, so every Bingo coin is worth about 0.82 to 0.97 coins on main.
-   On the website, coins go further: `docs/data/npc_shop.json` lists every coins-only NPC item (from the NEU repo) that is worth at least 0.75× its cost on main, and the planner picks the best mix of them to buy.
+4. Coins don't transfer, so they're spent at NPCs. `docs/data/npc_shop.json` lists every coins-only NPC item (from the NEU repo) that is worth at least 0.75× its cost on main: attribute shards, Titanic Experience Bottles, Abiphones, mixins and more. The planner tries every split of the 10 slots between items you hold and items you buy, and picks the best mix.
    With "sell everything I don't carry", every item you don't carry is sold to an NPC on Bingo (at its `npc_sell_price`) and those coins are spent too.
    - **Unlocks:** by default the planner only buys what the Bingo profile shows is unlocked. It checks skill levels, slayer levels, Heart of the Mountain, the Crimson Isle faction and the islands visited (`player_data.visited_modes`, if the profile has it), against Hypixel's item requirements. Locked items show why, e.g. "needs Wolf Slayer 8 (you: 3)". Quest and reputation gates aren't in the API, so untick anything else you can't buy.
    - **Thin markets:** auction items selling fewer than 10 a day are skipped by default, and the number can be changed. The planner buys at most one copy per 5 daily sales, because a few odd sales can inflate a median, and many players sell the same NPC items when Bingo ends.
-   Rebuild the list with `python bingo_transfer.py --rebuild-npc-shop`. That takes a few minutes, because Coflnet is rate-limited. The command line still uses Titanic bottles only.
+   Rebuild the list with `python bingo_transfer.py --rebuild-npc-shop`. That takes a few minutes, because Coflnet is rate-limited.
 5. A group knapsack picks the tiers and stacks so the 10 slots hold the most value.
 
 ## What tends to be worth carrying (prices from 10 Dec 2026)
 | Item | Route on Bingo | Unit value | Full slot |
 |------|----------------|-----------:|----------:|
-| Titanic Experience Bottle | Leftover coins at the Mage Emissary, or Superpairs | 585k | 37.4M |
+| Titanic Experience Bottle | Superpairs, or bought with coins (see the NPC table below) | 585k | 37.4M |
 | Summoning Eye | Zealots or Voidgloom | 1.30M | 83M |
 | Digested Mosquito | Tarantula T4 | 7.5M | 7.5M |
 | Scythe Blade | Revenant T4 | 7.0M | 7.0M |

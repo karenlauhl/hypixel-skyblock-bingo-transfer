@@ -178,7 +178,13 @@ class Market {
     if (this.meta[id]) return this.meta[id].name.replace(/§./g, "");
     if (id.startsWith("ENCHANTMENT_")) return id.slice(12).toLowerCase().replace(/_(\d+)$/, " $1").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) + " (book)";
     if (id.startsWith("PET_")) { const [t, tier] = id.slice(4).split("|"); return `${(tier || "").toLowerCase()} ${t.toLowerCase().replace(/_/g, " ")} pet`.trim(); }
+    if (id.startsWith("SHARD_")) return id.slice(6).toLowerCase().replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) + " Shard";
     return id;
+  }
+  // item rarity (COMMON, RARE, LEGENDARY…), used to colour names like in game
+  tier(id) {
+    if (id.startsWith("PET_") && id.includes("|")) return id.split("|")[1];
+    return (this.meta[id] && this.meta[id].tier) || "COMMON";
   }
 }
 
@@ -322,7 +328,21 @@ function render(m, who, res, coins, soulbound, holdings, sellRest) {
       : `Coins on Bingo to spend: ${fmt(coins)}. `) +
     (buys.length ? `The plan spends <b>${fmt(res.spent)}</b> of it at NPCs (${fmt(res.total - res.spent)} left over), and those buys are worth <b>${fmt(buys.reduce((t, s) => t + s.value, 0))}</b> on main.`
       : `Nothing on the NPC list is worth buying with that.`);
-  $("slots").innerHTML = pick.map((s, i) => `<tr><td>${i + 1}</td><td>${s.count} × ${m.name(s.id)}</td>` +
+  $("chest").innerHTML = Array.from({ length: SLOTS }, (_, i) => {
+    const s = pick[i];
+    if (!s) return `<div class="slot"></div>`;
+    const name = m.name(s.id), tier = m.tier(s.id);
+    return `<div class="slot r-${tier}" tabindex="0" aria-label="${s.count} × ${name}">` +
+      `<span class="glyph">${name.replace(/^\W+/, "").slice(0, 2)}</span>${s.count > 1 ? `<span class="count">${s.count > 999 ? fmt(s.count) : s.count}</span>` : ""}` +
+      `<div class="tip"><div class="tname">${name}</div>` +
+      `<div class="lore">Amount: <i>${s.count.toLocaleString()}</i></div>` +
+      `<div class="lore">Each: <span class="gold">${fmt(s.unit)} coins</span></div>` +
+      `<div class="lore">Slot value: <span class="gold">${fmt(s.value)} coins</span></div>` +
+      (s.buy ? `<div class="lore">Buy from <i>${s.buy.npc.replace(" (NPC)", "")}</i> for <span class="gold">${fmt(s.buy.cost)}</span> each</div>` : "") +
+      `<div class="lore">Sells on <i>${s.src}</i></div>` +
+      `<div class="rarity">${tier.replace(/_/g, " ")}</div></div></div>`;
+  }).join("");
+  $("slots").innerHTML = pick.map((s, i) => `<tr><td>${i + 1}</td><td>${s.count} × <span class="r-${m.tier(s.id)}">${m.name(s.id)}</span></td>` +
     `<td class="num">${fmt(s.unit)}</td><td class="num"><b>${fmt(s.value)}</b></td><td>${s.buy
       ? `<b>buy</b> from ${s.buy.npc.replace(" (NPC)", "")} (${where(s.buy.where)}) for ${fmt(s.buy.cost)} each = ${fmt(s.buy.cost * s.count)}; ` +
         `sells on ${s.src}${s.buy.perDay ? `, ~${Math.round(s.buy.perDay).toLocaleString()}/day` : ""}`
@@ -331,7 +351,7 @@ function render(m, who, res, coins, soulbound, holdings, sellRest) {
   const rest = Object.entries(leftover(holdings, pick)).filter(([id]) => !m.soulbound(id))
     .map(([id, q]) => [id, q, m.unit(id)[0] * q, m.npc(id) * q]).filter((r) => r[2] > 0 || r[3] > 0)
     .sort((a, b) => b[2] - a[2] || b[3] - a[3]);
-  $("rest").innerHTML = rest.map(([id, q, v, n]) => `<tr><td>${m.name(id)}</td><td class="num">${q.toLocaleString()}</td>` +
+  $("rest").innerHTML = rest.map(([id, q, v, n]) => `<tr><td class="r-${m.tier(id)}">${m.name(id)}</td><td class="num">${q.toLocaleString()}</td>` +
     `<td class="num">${v ? fmt(v) : "?"}</td><td class="num">${n ? fmt(n) : "can't"}</td></tr>`).join("") ||
     `<tr><td colspan="4">Nothing left over.</td></tr>`;
   const sb = Object.keys(soulbound);

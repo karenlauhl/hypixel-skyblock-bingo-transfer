@@ -61,8 +61,8 @@ rows.forEach((r) => console.log(r.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").
 assert.ok(els.status.textContent.startsWith("Done"), els.status.textContent);
 assert.ok(rows.length <= 10);
 assert.match(els.slots.innerHTML, /Scythe Blade/);
-assert.match(els.slots.innerHTML, /21 × TITANIC_EXP_BOTTLE/);          // 15M coins / 712.5k
-assert.match(els.slots.innerHTML, /20 × ENCHANTED_DIAMOND_BLOCK/);     // compressed to save slots
+assert.match(els.slots.innerHTML, /21 × <span class="r-\w+">TITANIC_EXP_BOTTLE/);          // 15M coins / 712.5k
+assert.match(els.slots.innerHTML, /20 × <span class="r-\w+">ENCHANTED_DIAMOND_BLOCK/);     // compressed to save slots
 assert.doesNotMatch(els.slots.innerHTML, /Bingo Talisman/);            // soulbound skipped
 assert.match(els.soulbound.textContent, /Bingo Talisman/);
 assert.match(els.slots.innerHTML, /buy<\/b> from Mage Emissary \(Crimson Isle\) for 712\.5k/);
@@ -88,8 +88,8 @@ const rows2 = els.slots.innerHTML.split("</tr>").filter(Boolean).map((r) => r.re
 rows2.forEach((r) => console.log(r));
 assert.ok(els.status.textContent.startsWith("Done"), els.status.textContent);
 assert.doesNotMatch(els.slots.innerHTML, /TITANIC/);                    // unticked
-assert.match(els.slots.innerHTML, /× SHARD_GECKO/);                     // 1.27× beats everything
+assert.match(els.slots.innerHTML, /× <span class="r-\w+">Gecko Shard/);                     // 1.27× beats everything
 assert.match(els.summary.innerHTML, /from selling everything left behind/);
-const geckos = rows2.filter((r) => r.includes("SHARD_GECKO")).reduce((n, r) => n + Number(r.split(" ")[1]), 0);
+const geckos = rows2.filter((r) => r.includes("Gecko Shard")).reduce((n, r) => n + Number(r.split(" ")[1]), 0);
 assert.ok(geckos >= 25, "should buy ~15M+mutton sale worth of Gecko shards, got " + geckos);
 console.log("web test passed");

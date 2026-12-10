@@ -139,4 +139,50 @@ footer { margin-top: 40px; }
 a { color: var(--aqua); text-decoration: none; border-bottom: 2px solid currentColor; }
 a:hover { color: var(--white); }
 
+/* Rarity colours, as on SkyBlock item names */
+.r-COMMON { color: #ffffff; } .r-UNCOMMON { color: #55ff55; } .r-RARE { color: #5555ff; }
+.r-EPIC { color: #aa00aa; } .r-LEGENDARY { color: #ffaa00; } .r-MYTHIC { color: #ff55ff; }
+.r-DIVINE { color: #55ffff; } .r-SPECIAL, .r-VERY_SPECIAL { color: #ff5555; }
+.r-SUPREME, .r-ULTIMATE { color: #aa0000; }
+.r-RARE { text-shadow: 2px 2px 0 #15153f; }
+
+/* Light-grey container GUI holding the 10 carried slots */
+.chest-gui {
+  display: inline-block; max-width: 100%; margin: 0 0 16px; padding: 8px 12px 12px;
+  background: #c6c6c6; border: 2px solid #000;
+  box-shadow: inset 3px 3px 0 #fff, inset -3px -3px 0 #555, 6px 6px 0 rgba(0,0,0,.5);
+}
+.chest-title { color: #404040; text-shadow: none; margin: 0 0 6px 2px; }
+.chest { display: grid; grid-template-columns: repeat(5, 54px); gap: 0; }
+@media (min-width: 640px) { .chest { grid-template-columns: repeat(10, 54px); } }
+.slot {
+  position: relative; width: 54px; height: 54px;
+  background: #8b8b8b;
+  box-shadow: inset 2px 2px 0 #373737, inset -2px -2px 0 #fff;
+  display: grid; place-items: center; outline: none;
+}
+.slot .glyph {
+  width: 34px; height: 34px; display: grid; place-items: center;
+  font-size: 15px; color: inherit; text-transform: uppercase;
+  background: rgba(0,0,0,.55); border: 2px solid currentColor;
+  box-shadow: inset -3px -3px 0 rgba(0,0,0,.45), inset 3px 3px 0 rgba(255,255,255,.18);
+}
+.slot .count { position: absolute; right: 4px; bottom: 1px; color: #fff; font-size: 14px; text-shadow: 2px 2px 0 #3f3f3f; }
+.slot[tabindex]:hover, .slot[tabindex]:focus { background: #a8a8a8; cursor: default; }
+/* SkyBlock-style item tooltip on hover / keyboard focus */
+.slot .tip {
+  display: none; position: absolute; z-index: 5; left: 46px; top: -6px; width: max-content; max-width: 320px;
+  padding: 6px 10px; text-align: left; font-size: 13px; line-height: 1.5;
+  background: var(--tip-bg); border: 3px solid; border-image: linear-gradient(var(--tip-edge-top), var(--tip-edge-bot)) 1;
+  box-shadow: 0 0 0 3px #100010;
+}
+.slot:hover .tip, .slot:focus .tip { display: block; }
+.slot:nth-child(n+6) .tip { left: auto; right: 46px; }
+@media (max-width: 639px) { .slot:nth-child(5n+3) .tip, .slot:nth-child(5n+4) .tip, .slot:nth-child(5n) .tip { left: auto; right: 46px; } .slot:nth-child(n+6):nth-child(-n+7) .tip { left: 46px; right: auto; } }
+.tip .tname { color: inherit; margin-bottom: 4px; }
+.tip .lore { color: var(--gray); }
+.tip .lore i { font-style: normal; color: var(--white); }
+.tip .gold { color: var(--gold); }
+.tip .rarity { color: inherit; margin-top: 6px; text-shadow: 1px 0 0 currentColor, 2px 2px 0 rgba(0,0,0,.6); }
+
 ::selection { background: var(--purple); color: var(--white); }
