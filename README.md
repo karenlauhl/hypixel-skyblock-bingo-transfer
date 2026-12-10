@@ -110,3 +110,6 @@ Snapshots from 10 Dec 2026 are in `data/`:
 
 ## Tests
 `python -m pytest tests` runs the model and NBT tests. `node tests/web.test.mjs` runs the website logic headless, with the APIs mocked.
+
+## License
+The code is under the [MIT License](LICENSE). Item data and prices come from the Hypixel API, the [NEU repo](https://github.com/NotEnoughUpdates/NotEnoughUpdates-REPO) and [Coflnet](https://sky.coflnet.com), and stay under their own terms. Not affiliated with Hypixel or Mojang.

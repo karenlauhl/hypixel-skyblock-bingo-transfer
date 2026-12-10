@@ -3,3 +3,19 @@ __pycache__/
 *.pyc
 .pytest_cache/
 result*.json
+
+# local Python environments
+.venv/
+venv/
+
+# secrets (e.g. a HYPIXEL_API_KEY in a .env file)
+.env
+.env.*
+
+# OS / editor clutter
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# if npm packages are ever added
+node_modules/
