@@ -11,7 +11,19 @@ Note that GitHub Pages on a **private** repo needs a paid GitHub plan. On a free
 
 **Cloudflare Pages later:** create a Pages project from this repo with no build command and `docs` as the output directory.
 
-**Test locally:** run `python -m http.server -d docs 8000` and open http://localhost:8000.
+**Test locally:** on Windows, double-click `start.bat`, which serves `docs/` on port 8000 and opens the browser (`start.bat 8080` uses a different port). Anywhere else, run `python -m http.server -d docs 8000` and open http://localhost:8000.
+
+If the API shows the wrong coin amount (for example, the banking API is off), type your purse plus bank into "Coins on Bingo": `15m`, `1.5b` and `15,000,000` all work.
+The page remembers the username, coins and shop settings in the browser. It keeps the API key only if "Remember" is ticked.
+
+**Getting a Hypixel API key:**
+1. Go to https://developer.hypixel.net and click **Login**. It uses your **hypixel.net forums account**.
+   No account yet? Register at https://hypixel.net. Your Minecraft account has to be linked to it: join `mc.hypixel.net`, then follow the link steps on the forum's account page.
+2. Open the **Dashboard**. Under "Development Key", click to create or regenerate a key.
+3. Copy the key (it looks like `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`) into "Your Hypixel API key" on the page. Tick "Remember" to keep it in this browser.
+4. Development keys **expire after a few days**. When the page says the key is invalid, regenerate it on the dashboard and paste the new one.
+   For a key that doesn't expire, apply for a **Personal API Key** on the same dashboard. That needs a short description of your project.
+5. Also turn on your **SkyBlock API settings** on the Bingo profile: in game, open the SkyBlock Menu → Settings → API Settings, and enable Inventory, Collections, Skills and the rest. Otherwise the page can only see sacks and coins.
 
 **About API keys:** Hypixel personal keys are meant for the key owner's own use, and development keys expire. If the page is shared publicly, the cleaner setup is a small Cloudflare Worker that holds an *application* key and proxies `/v2/skyblock/profiles`. Then visitors don't need a key at all. To switch, change `HYPIXEL` in `docs/app.js`.
 
@@ -38,6 +50,7 @@ Other modes:
 - `--sink-cost N` sets your Titanic Exp Bottle price after your Mage reputation discount (`0` turns the coin sink off).
 - `--json out.json` saves the result.
 - `--rebuild-recipes` regenerates `docs/data/compress.json` from the NEU repo. The website uses the same file.
+- `--rebuild-npc-shop` regenerates `docs/data/npc_shop.json`, the website's list of NPC items worth buying, using live bazaar prices and Coflnet medians. It takes a few minutes.
 
 ## Rules modelled (Hypixel wiki, Dec 2026)
 - When Bingo ends, the Bingo NPC sends **up to 10 slots** to a Classic or Ironman profile, and you claim them from Jerry. Anything that isn't Soulbound can go, and a stack counts as one slot (64, 16 or 1). The NPC stays for 3 days after the event. ([wiki](https://hypixelskyblock.minecraft.wiki/w/Bingo))
@@ -50,7 +63,9 @@ Other modes:
 3. For every item, it considers each compression tier from the [NEU repo](https://github.com/NotEnoughUpdates/NotEnoughUpdates-REPO) recipes. Compressing saves slots but can lose value. For example, raw Mutton is currently worth more than Enchanted Mutton.
 4. Leftover coins become **Titanic Experience Bottles**. The Mage Emissary on the Crimson Isle sells them to the Mage faction for 750k minus up to 20% with reputation. They sell for about 585k on the bazaar and fit 64 to a slot, so every Bingo coin is worth about 0.82 to 0.97 coins on main.
    On the website, coins go further: `docs/data/npc_shop.json` lists every coins-only NPC item (from the NEU repo) that is worth at least 0.75× its cost on main, and the planner picks the best mix of them to buy.
-   Untick the ones you haven't unlocked. With "sell everything I don't carry", every item you don't carry is sold to an NPC on Bingo (at its `npc_sell_price`) and those coins are spent too.
+   With "sell everything I don't carry", every item you don't carry is sold to an NPC on Bingo (at its `npc_sell_price`) and those coins are spent too.
+   - **Unlocks:** by default the planner only buys what the Bingo profile shows is unlocked. It checks skill levels, slayer levels, Heart of the Mountain, the Crimson Isle faction and the islands visited (`player_data.visited_modes`, if the profile has it), against Hypixel's item requirements. Locked items show why, e.g. "needs Wolf Slayer 8 (you: 3)". Quest and reputation gates aren't in the API, so untick anything else you can't buy.
+   - **Thin markets:** auction items selling fewer than 10 a day are skipped by default, and the number can be changed. The planner buys at most one copy per 5 daily sales, because a few odd sales can inflate a median, and many players sell the same NPC items when Bingo ends.
    Rebuild the list with `python bingo_transfer.py --rebuild-npc-shop`. That takes a few minutes, because Coflnet is rate-limited. The command line still uses Titanic bottles only.
 5. A group knapsack picks the tiers and stacks so the 10 slots hold the most value.
 
@@ -72,11 +87,11 @@ Other modes:
 |------|--------------|-----:|--------------:|-------:|
 | Gecko Shard | Kiara (Galatea) | 600k | 762k (bazaar, ~1,200/day) | 1.27× |
 | Wolverine Shard | Sanger (`foraging_3` in NEU) | 750k | 905k (bazaar, ~500/day) | 1.21× |
-| Abiphone Flip+ Clockwork | Udel (Crimson Isle) | 100M | 129M (auction, ~1/day) | 1.29× |
+| Abiphone Flip+ Clockwork | Udel (Crimson Isle) | 100M | 129M (auction, ~1/day: skipped by default as too thin) | 1.29× |
 | Abiphone XI / XII | Udel (Crimson Isle) | 0.5–1M | 2.0–2.3M (auction) | 2–4× |
 | Titanic Experience Bottle | Mage Emissary (Crimson Isle) | 712.5k | 585k (bazaar) | 0.82× |
 
-There are also many cheap gear and misc items that sell for 50–950k on the auction house: Bartender mixins, Zog pet items, Rosetta and Celeste armour, travel scrolls. They're only worth it when you have spare slots.
+There are also many cheap gear and misc items that sell for 50–950k on the auction house: Bartender mixins (these need Slayer 8), Zog pet items, Rosetta and Celeste armour, travel scrolls. They're only worth it when you have spare slots.
 Auction medians can include upgraded copies, so treat the cheap gear prices as optimistic.
 
 Long shots worth carrying if they drop: Judgement Core (about 99M), Warden Heart (about 44M).
@@ -90,6 +105,8 @@ Snapshots from 10 Dec 2026 are in `data/`:
 - Pet prices use Coflnet's median for that pet type and rarity. Treat them as approximate.
 - Reforges, recombs and enchantments on gear aren't valued. Gear is priced at the base item's median.
 - Single-enchant books map to their bazaar `ENCHANTMENT_*` price. Books with several enchants are priced as plain books.
+- NPC shop auction prices are a snapshot from when `npc_shop.json` was built. Bazaar prices are live.
+- Garden level isn't in the profile API, so items that need it count as locked.
 
 ## Tests
 `python -m pytest tests` runs the model and NBT tests. `node tests/web.test.mjs` runs the website logic headless, with the APIs mocked.
