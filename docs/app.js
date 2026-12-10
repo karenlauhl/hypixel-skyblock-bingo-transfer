@@ -206,6 +206,14 @@ function render(m, who, pick, coins, soulbound, holdings) {
   $("results").hidden = false;
 }
 
+// "15000000", "15,000,000", "15m", "1.5b", "750k" -> number; blank or invalid -> null
+function parseCoins(text) {
+  const s = String(text || "").trim().toLowerCase().replace(/[,\s_]/g, "");
+  const mt = s.match(/^(\d+(?:\.\d+)?)([kmb]?)$/);
+  if (!mt) return null;
+  return Math.floor(Number(mt[1]) * { "": 1, k: 1e3, m: 1e6, b: 1e9 }[mt[2]]);
+}
+
 async function run(source) {
   const log = (t) => { $("status").textContent = t; };
   $("go").disabled = $("demo").disabled = true;
@@ -220,6 +228,8 @@ async function run(source) {
     const meta = Object.fromEntries(itemsRaw.items.map((i) => [i.id, i]));
     const m = new Market(bz, meta);
     const p = await source(log);
+    const typedCoins = parseCoins($("coins").value);
+    if (typedCoins !== null) p.coins = typedCoins;
     if (p.apiOff) log("This player's inventory API is off, so only sacks and coins could be read.");
     const sink = { id: "TITANIC_EXP_BOTTLE", cost: $("sinkOn").checked ? Number($("sinkCost").value) || 0 : 0 };
     await m.load(Object.keys(p.holdings).concat(tierParents(p.holdings, up), [sink.id]), log);
@@ -238,6 +248,8 @@ $("form").addEventListener("submit", (ev) => {
   const user = $("user").value.trim(), key = $("key").value.trim();
   if (!user || !key) { $("status").textContent = "Enter a username and your Hypixel API key."; return; }
   if ($("remember").checked) localStorage.setItem("hypixelKey", key); else localStorage.removeItem("hypixelKey");
+  localStorage.setItem("username", user);
+  localStorage.setItem("coins", $("coins").value.trim());
   run((log) => readBingoProfile(user, key, log));
 });
 
@@ -250,3 +262,5 @@ $("demo").addEventListener("click", () => run(async () => ({
 
 const saved = localStorage.getItem("hypixelKey");
 if (saved) { $("key").value = saved; $("remember").checked = true; }
+$("user").value = localStorage.getItem("username") || "";
+$("coins").value = localStorage.getItem("coins") || "";
