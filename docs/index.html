@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bingo Transfer Planner</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Bingo Transfer Planner</h1>
+      <p class="lede">When a Hypixel SkyBlock Bingo event ends, you can send <b>10 slots</b> of items from your Bingo profile to your main profile.
+        Enter a player to see which 10 slots are worth the most on their main.</p>
+    </header>
+
+    <form id="form" autocomplete="off">
+      <label>Minecraft username
+        <input id="user" placeholder="e.g. Technoblade" spellcheck="false">
+      </label>
+      <label>Your Hypixel API key
+        <input id="key" type="password" placeholder="from developer.hypixel.net" spellcheck="false">
+      </label>
+      <label class="check"><input type="checkbox" id="remember"> Remember the key on this device</label>
+      <details>
+        <summary>Leftover coins</summary>
+        <p>Coins don't transfer. The planner turns leftover coins into Titanic Experience Bottles from the Mage Emissary (Crimson Isle, Mage faction).
+          They sell for about 585k on the bazaar, and 64 fit in one slot.</p>
+        <label class="check"><input type="checkbox" id="sinkOn" checked> Convert leftover coins to Titanic bottles</label>
+        <label>Your price per bottle (750k, minus up to 20% with Mage reputation)
+          <input id="sinkCost" type="number" value="712500" step="2500">
+        </label>
+      </details>
+      <div class="buttons">
+        <button id="go" type="submit">Plan my 10 slots</button>
+        <button id="demo" type="button" class="ghost">Try a demo</button>
+      </div>
+      <p id="status" role="status"></p>
+    </form>
+
+    <section id="results" hidden>
+      <p id="summary"></p>
+      <h2>Carry these 10 slots</h2>
+      <table>
+        <thead><tr><th>#</th><th>Item</th><th class="num">Each</th><th class="num">Slot value</th><th>Price from</th></tr></thead>
+        <tbody id="slots"></tbody>
+      </table>
+      <p id="soulbound" class="muted"></p>
+      <h2>Left behind (top 25)</h2>
+      <p class="muted">Sell these to NPCs on Bingo before it ends, then run again. More coins means more Titanic bottles.</p>
+      <table>
+        <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Value on main</th></tr></thead>
+        <tbody id="rest"></tbody>
+      </table>
+    </section>
+
+    <footer class="muted">
+      <p>Everything runs in your browser. Your API key is sent only to api.hypixel.net, and it is stored on this device only if you tick "Remember".
+        Prices: bazaar instant-sell from Hypixel, plus the median auction sale price from <a href="https://sky.coflnet.com">Coflnet</a>. Lowest BIN isn't used, because thin listings inflate it.
+        Compression recipes come from the <a href="https://github.com/NotEnoughUpdates/NotEnoughUpdates-REPO">NEU repo</a>.
+        Not affiliated with Hypixel.</p>
+    </footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
