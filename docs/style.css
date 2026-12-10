@@ -21,6 +21,12 @@ input[type=text], input:not([type]), input[type=password], input[type=number] {
 details { border-top: 1px solid var(--line); padding-top: 10px; }
 details p { color: var(--muted); font-size: 14px; }
 summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.scroll { max-height: 420px; overflow: auto; margin: 10px 0; border-radius: 12px; }
+.scroll table { font-size: 13px; }
+.scroll th { position: sticky; top: 0; background: var(--panel); }
+.scroll td, .scroll th { padding: 6px 10px; }
+tr.thin td { opacity: .45; }
+.why { color: #e5735f; font-size: 12px; }
 .buttons { display: flex; gap: 10px; flex-wrap: wrap; }
 button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer; background: var(--accent); color: var(--accent-ink); }
 button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }

@@ -105,8 +105,57 @@ async function readBingoProfile(username, key, log) {
   for (const [id, n] of Object.entries(inv.sacks_counts || {})) if (n > 0) holdings[id] = (holdings[id] || 0) + n;
   const coins = ((me.currencies || {}).coin_purse || 0) + ((bingo.banking || {}).balance || 0);
   const apiOff = !blobs.length;
-  return { name, holdings, soulbound, coins, apiOff };
+  return { name, holdings, soulbound, coins, apiOff, unlocks: readUnlocks(me) };
 }
+
+// ------------------------------------------------------------------ what the player has unlocked
+// cumulative skill XP for levels 1..60 and HotM tiers 1..10
+const SKILL_XP = [0, 50, 175, 375, 675, 1175, 1925, 2925, 4425, 6425, 9925, 14925, 22425, 32425, 47425, 67425, 97425, 147425, 222425, 322425,
+  522425, 822425, 1222425, 1722425, 2322425, 3022425, 3822425, 4722425, 5722425, 6822425, 8022425, 9322425, 10722425, 12222425, 13822425,
+  15522425, 17322425, 19222425, 21222425, 23322425, 25522425, 27822425, 30222425, 32722425, 35322425, 38072425, 40972425, 44072425,
+  47472425, 51172425, 55172425, 59472425, 64072425, 68972425, 74172425, 79672425, 85472425, 91572425, 97972425, 104672425, 111672425];
+const HOTM_XP = [0, 0, 3000, 12000, 37000, 97000, 197000, 347000, 557000, 847000, 1247000];
+const levelFor = (xp, table) => { let l = 0; while (l + 1 < table.length && xp >= table[l + 1]) l++; return l; };
+
+function readUnlocks(me) {
+  const exp = (me.player_data || {}).experience || {};
+  const skills = {};
+  for (const [k, v] of Object.entries(exp)) if (k.startsWith("SKILL_")) skills[k.slice(6)] = levelFor(v, SKILL_XP);
+  const slayers = {};
+  for (const [boss, d] of Object.entries((me.slayer || {}).slayer_bosses || {})) {
+    const claimed = Object.keys(d.claimed_levels || {}).map((k) => Number((k.match(/^level_(\d+)$/) || [])[1]) || 0);
+    slayers[boss] = Math.max(0, ...claimed);
+  }
+  const visited = (me.player_data || {}).visited_modes;
+  return {
+    skills, slayers,
+    hotm: levelFor(((me.mining_core || {}).experience) || 0, HOTM_XP),
+    islands: Array.isArray(visited) ? new Set(visited) : null,          // null: the profile doesn't say
+    faction: ((me.nether_island_player_data || {}).selected_faction) || "",
+  };
+}
+
+const SKILL_NAMES = { COMBAT: "Combat", FORAGING: "Foraging", FISHING: "Fishing", FARMING: "Farming", MINING: "Mining", SOCIAL: "Social" };
+const SLAYER_NAMES = { wolf: "Wolf", spider: "Tarantula", zombie: "Revenant", enderman: "Voidgloom", blaze: "Inferno", vampire: "Riftstalker" };
+
+// why this player can't buy s, or "" if nothing is known to block it
+function lockReason(s, u) {
+  if (!u) return "";
+  const why = [];
+  for (const r of s.req || []) {
+    if (r.type === "SKILL" && (u.skills[r.skill] || 0) < r.level) why.push(`${SKILL_NAMES[r.skill] || r.skill} ${r.level} (you: ${u.skills[r.skill] || 0})`);
+    else if (r.type === "SLAYER" && (u.slayers[r.slayer_boss_type] || 0) < r.level) why.push(`${SLAYER_NAMES[r.slayer_boss_type] || r.slayer_boss_type} Slayer ${r.level} (you: ${u.slayers[r.slayer_boss_type] || 0})`);
+    else if (r.type === "HEART_OF_THE_MOUNTAIN" && u.hotm < r.tier) why.push(`HotM ${r.tier} (you: ${u.hotm})`);
+    else if (r.type === "GARDEN_LEVEL") why.push(`Garden ${r.level} (can't check)`);
+    else if (!["SKILL", "SLAYER", "HEART_OF_THE_MOUNTAIN"].includes(r.type)) why.push(`${r.type} (can't check)`);
+  }
+  if (u.islands && s.where && s.where !== "hub" && !u.islands.has(s.where)) why.push(`visit ${where(s.where)} first`);
+  if (/^Mage Emissary/.test(s.npc) && u.faction && u.faction !== "mages") why.push("Mage faction");
+  if (/^Barbarian Emissary/.test(s.npc) && u.faction && u.faction !== "barbarians") why.push("Barbarian faction");
+  if (/Emissary/.test(s.npc) && !u.faction) why.push("pick a Crimson Isle faction");
+  return why.length ? "needs " + why.join(", ") : "";
+}
+let UNLOCKS = null; // from the last profile read; null = unknown (demo, or before the first run)
 
 // ------------------------------------------------------------------ market + model
 class Market {
@@ -124,6 +173,7 @@ class Market {
   unit(id) { return id in this.bz ? [this.bz[id].sellPrice, "bazaar"] : [this.cache.get(id) || 0, "auction"]; }
   stack(id) { return id in this.bz && !/^(ENCHANTMENT_|ESSENCE_)/.test(id) ? 64 : 1; }
   soulbound(id) { return !!(this.meta[id] && this.meta[id].soulbound); }
+  npc(id) { return (this.meta[id] && this.meta[id].npc_sell_price) || 0; }
   name(id) {
     if (this.meta[id]) return this.meta[id].name.replace(/§./g, "");
     if (id.startsWith("ENCHANTMENT_")) return id.slice(12).toLowerCase().replace(/_(\d+)$/, " $1").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) + " (book)";
@@ -132,27 +182,93 @@ class Market {
   }
 }
 
-function split(m, id, qty) {
+// base/per: which held item a stack is made from, and how many of it one unit uses (for compressed tiers)
+function split(m, id, qty, base = id, per = 1) {
   const st = m.stack(id), [v, src] = m.unit(id), out = [];
-  while (qty > 0) { const c = Math.min(st, qty); out.push({ id, count: c, unit: v, value: v * c, src }); qty -= c; }
+  while (qty > 0) { const c = Math.min(st, qty); out.push({ id, count: c, unit: v, value: v * c, src, base, per }); qty -= c; }
   return out;
 }
 
 // every compression path for one item: each option = all stacks held if you compress along that path
 function tierOptions(m, id, qty, up) {
   const options = [];
-  const walk = (cur, q, rem, depth) => {
-    const stacks = rem.flatMap(([i, n]) => split(m, i, n)).concat(split(m, cur, q)).sort((a, b) => b.value - a.value);
+  const walk = (cur, q, per, rem, depth) => {
+    const stacks = rem.flatMap(([i, n, p]) => split(m, i, n, id, p)).concat(split(m, cur, q, id, per)).sort((a, b) => b.value - a.value);
     options.push(stacks);
     if (depth > 5) return;
     for (const [parent, ratio] of up[cur] || []) {
       if (q < ratio) continue;
       const made = Math.floor(q / ratio);
-      walk(parent, made, rem.concat([[cur, Math.round(q - made * ratio)]]), depth + 1);
+      walk(parent, made, per * ratio, rem.concat([[cur, Math.round(q - made * ratio), per]]), depth + 1);
     }
   };
-  walk(id, Math.floor(qty), [], 0);
+  walk(id, Math.floor(qty), 1, [], 0);
   return options;
+}
+
+// what is still held after carrying the picked stacks
+function leftover(holdings, pick) {
+  const used = {};
+  for (const s of pick) if (s.base) used[s.base] = (used[s.base] || 0) + s.count * s.per;
+  const left = {};
+  for (const [id, q] of Object.entries(holdings)) { const n = Math.round(q - (used[id] || 0)); if (n > 0) left[id] = n; }
+  return left;
+}
+
+const npcValue = (m, left) => Object.entries(left).reduce((s, [id, q]) => s + (m.soulbound(id) ? 0 : m.npc(id) * q), 0);
+
+// Fill k slots with NPC items bought for at most `budget` coins. lam = what a coin is worth on main:
+// each slot takes the item with the highest (value − lam × cost). lam = 0 just buys the most value.
+function fillShop(m, shop, budget, k, lam) {
+  const out = [], copies = {};
+  for (let i = 0; i < k; i++) {
+    let best = null;
+    for (const s of shop) {
+      const [unit, src] = m.unit(s.id), st = m.stack(s.id);
+      if (!(unit > 0) || (st === 1 && (copies[s.id] || 0) >= s.maxCopies)) continue;
+      const c = Math.min(st, Math.floor(budget / s.cost));
+      if (c <= 0) continue;
+      const score = c * (unit - lam * s.cost);
+      if (!best || score > best.score) best = { score, s, c, unit, src };
+    }
+    if (!best || best.score <= 0) break;
+    const { s, c, unit, src } = best;
+    out.push({ id: s.id, count: c, unit, value: unit * c, src, base: null, per: 1, buy: s });
+    budget -= c * s.cost;
+    copies[s.id] = (copies[s.id] || 0) + 1;
+  }
+  return out;
+}
+
+// The plan: up to 10 slots split between items held on Bingo and items bought from NPCs with the coins
+// (plus, if sellRest, the coins from selling everything not carried). Tries every split k and a range of
+// coin values lam, scoring by the real value on main, and keeps the best.
+function plan(m, holdings, coins, up, shop, sellRest) {
+  const sum = (a) => a.reduce((s, x) => s + x.value, 0);
+  const lams = [...new Set([0, 0.5, 0.75, 1, 1.25, 1.5, 2].concat(shop.map((s) => Math.round(m.unit(s.id)[0] / s.cost * 20) / 20)))]
+    .filter((l) => l >= 0 && l <= 3);
+  const heldCache = new Map();
+  const held = (slots, adj) => {
+    const key = slots + "|" + adj;
+    if (!heldCache.has(key)) {
+      const h = bestSlots(m, holdings, up, slots, adj);
+      heldCache.set(key, { h, sale: sellRest ? npcValue(m, leftover(holdings, h)) : 0 });
+    }
+    return heldCache.get(key);
+  };
+  let best = null;
+  for (let k = 0; k <= (shop.length ? SLOTS : 0); k++) {
+    for (const lam of shop.length ? lams : [0]) {
+      const { h, sale } = held(SLOTS - k, sellRest ? lam : 0);
+      for (const l2 of new Set([lam, 0])) {
+        const buys = fillShop(m, shop, coins + sale, k, l2);
+        const v = sum(h) + sum(buys);
+        if (!best || v > best.v) best = { v, pick: h.concat(buys).sort((a, b) => b.value - a.value), sale };
+      }
+    }
+  }
+  const spent = best.pick.filter((s) => s.buy).reduce((t, s) => t + s.count * s.buy.cost, 0);
+  return { pick: best.pick, sale: best.sale, total: coins + best.sale, spent };
 }
 
 function tierParents(holdings, up) {
@@ -163,19 +279,22 @@ function tierParents(holdings, up) {
 }
 
 // group knapsack over the slots
-function bestSlots(m, holdings, coins, up, sink) {
+// adj > 0: a stack scores its value minus adj × the NPC coins its items would have sold for
+function bestSlots(m, holdings, up, slots = SLOTS, adj = 0) {
+  const sc = (s) => s.value - (adj && s.base ? adj * m.npc(s.base) * s.count * s.per : 0);
   const groups = Object.entries(holdings)
     .filter(([id, q]) => q > 0 && !m.soulbound(id))
-    .map(([id, q]) => tierOptions(m, id, q, up));
-  if (sink.cost > 0 && coins >= sink.cost) groups.push([split(m, sink.id, Math.floor(coins / sink.cost))]);
-  let best = Array.from({ length: SLOTS + 1 }, () => [0, []]);
+    .map(([id, q]) => tierOptions(m, id, q, up).map((o) => o.map((s) => ({ s, v: sc(s) })).sort((a, b) => b.v - a.v)));
+  let best = Array.from({ length: slots + 1 }, () => [0, []]);
   for (const opts of groups) {
     const next = best.map((b) => [...b]);
-    for (const stacks of opts) {
+    for (const scored of opts) {
+      const stacks = scored.map((x) => x.s);
       let run = 0;
-      for (let take = 1; take <= Math.min(SLOTS, stacks.length); take++) {
-        run += stacks[take - 1].value;
-        for (let s = take; s <= SLOTS; s++) {
+      for (let take = 1; take <= Math.min(slots, stacks.length); take++) {
+        run += scored[take - 1].v;
+        if (run <= 0) continue;
+        for (let s = take; s <= slots; s++) {
           const cand = best[s - take][0] + run;
           if (cand > next[s][0]) next[s] = [cand, best[s - take][1].concat(stacks.slice(0, take))];
         }
@@ -183,24 +302,38 @@ function bestSlots(m, holdings, coins, up, sink) {
     }
     best = next;
   }
-  return best[SLOTS][1].sort((a, b) => b.value - a.value);
+  return best[slots][1].sort((a, b) => b.value - a.value);
 }
 
 // ------------------------------------------------------------------ UI
 const fmt = (n) => n >= 1e9 ? (n / 1e9).toFixed(2) + "B" : n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : Math.round(n).toString();
 
-function render(m, who, pick, coins, soulbound, holdings) {
+// Hypixel island codes from the NEU repo; unknown ones are shown as-is
+const where = (w) => ({ hub: "Hub", crimson_isle: "Crimson Isle", foraging_1: "The Park", foraging_2: "Galatea",
+  mining_1: "Gold Mine", mining_3: "Dwarven Mines", combat_3: "The End", garden: "Garden", winter: "Jerry's Workshop",
+  fishing_1: "Backwater Bayou" }[w] || w || "location unknown");
+
+function render(m, who, res, coins, soulbound, holdings, sellRest) {
+  const { pick } = res;
   const total = pick.reduce((s, x) => s + x.value, 0);
+  const buys = pick.filter((s) => s.buy);
   $("summary").innerHTML = `<b>${who}</b>: the best ${SLOTS} slots are worth about <b>${fmt(total)}</b> on a main profile. ` +
-    `Coins on Bingo: ${fmt(coins)}.`;
+    (sellRest ? `Coins on Bingo: ${fmt(coins)}, plus <b>${fmt(res.sale)}</b> from selling everything left behind to NPCs = <b>${fmt(res.total)}</b> to spend. `
+      : `Coins on Bingo to spend: ${fmt(coins)}. `) +
+    (buys.length ? `The plan spends <b>${fmt(res.spent)}</b> of it at NPCs (${fmt(res.total - res.spent)} left over), and those buys are worth <b>${fmt(buys.reduce((t, s) => t + s.value, 0))}</b> on main.`
+      : `Nothing on the NPC list is worth buying with that.`);
   $("slots").innerHTML = pick.map((s, i) => `<tr><td>${i + 1}</td><td>${s.count} × ${m.name(s.id)}</td>` +
-    `<td class="num">${fmt(s.unit)}</td><td class="num"><b>${fmt(s.value)}</b></td><td>${s.src}</td></tr>`).join("") ||
+    `<td class="num">${fmt(s.unit)}</td><td class="num"><b>${fmt(s.value)}</b></td><td>${s.buy
+      ? `<b>buy</b> from ${s.buy.npc.replace(" (NPC)", "")} (${where(s.buy.where)}) for ${fmt(s.buy.cost)} each = ${fmt(s.buy.cost * s.count)}; ` +
+        `sells on ${s.src}${s.buy.perDay ? `, ~${Math.round(s.buy.perDay).toLocaleString()}/day` : ""}`
+      : s.src}</td></tr>`).join("") ||
     `<tr><td colspan="5">Nothing worth carrying was found.</td></tr>`;
-  const chosen = new Set(pick.map((s) => s.id));
-  const rest = Object.entries(holdings).map(([id, q]) => [id, q, m.unit(id)[0] * q]).filter((r) => !chosen.has(r[0]) && r[2] > 0)
-    .sort((a, b) => b[2] - a[2]).slice(0, 25);
-  $("rest").innerHTML = rest.map(([id, q, v]) => `<tr><td>${m.name(id)}</td><td class="num">${q.toLocaleString()}</td><td class="num">${fmt(v)}</td></tr>`).join("") ||
-    `<tr><td colspan="3">Nothing left over.</td></tr>`;
+  const rest = Object.entries(leftover(holdings, pick)).filter(([id]) => !m.soulbound(id))
+    .map(([id, q]) => [id, q, m.unit(id)[0] * q, m.npc(id) * q]).filter((r) => r[2] > 0 || r[3] > 0)
+    .sort((a, b) => b[2] - a[2] || b[3] - a[3]);
+  $("rest").innerHTML = rest.map(([id, q, v, n]) => `<tr><td>${m.name(id)}</td><td class="num">${q.toLocaleString()}</td>` +
+    `<td class="num">${v ? fmt(v) : "?"}</td><td class="num">${n ? fmt(n) : "can't"}</td></tr>`).join("") ||
+    `<tr><td colspan="4">Nothing left over.</td></tr>`;
   const sb = Object.keys(soulbound);
   $("soulbound").textContent = sb.length ? `Skipped as Soulbound: ${sb.map((i) => m.name(i)).join(", ")}.` : "";
   $("results").hidden = false;
@@ -212,6 +345,54 @@ function parseCoins(text) {
   const mt = s.match(/^(\d+(?:\.\d+)?)([kmb]?)$/);
   if (!mt) return null;
   return Math.floor(Number(mt[1]) * { "": 1, k: 1e3, m: 1e6, b: 1e9 }[mt[2]]);
+}
+
+// ------------------------------------------------------------------ NPC shop list (docs/data/npc_shop.json)
+let CATALOG = [], CATALOG_DATE = "";
+const shopOff = new Set(JSON.parse(localStorage.getItem("shopOff") || "[]"));
+const prettyId = (id) => id.startsWith("PET_") && id.includes("|")
+  ? `${id.split("|")[1].toLowerCase()} ${id.slice(4).split("|")[0].toLowerCase().replace(/_/g, " ")} pet`
+  : id.toLowerCase().replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
+// auction items selling fewer than this per day are too risky: one listing or an after-Bingo dump moves the price
+const minDaily = () => { const n = Number($("minDaily").value); return Number.isFinite(n) && n >= 0 ? n : 10; };
+const tooThin = (s) => s.src === "auction" && s.perDay < minDaily();
+
+const locked = (s) => $("onlyUnlocked").checked ? lockReason(s, UNLOCKS) : "";
+const usable = (s) => !shopOff.has(s.id) && !tooThin(s) && !locked(s);
+
+function renderShop() {
+  $("shopCount").textContent = `${CATALOG.filter(usable).length} of ${CATALOG.length} in use`;
+  $("shopRows").innerHTML = CATALOG.map((s) => {
+    const why = locked(s) || (tooThin(s) ? "sells too rarely" : "");
+    return `<tr${why ? ' class="thin"' : ""}>` +
+      `<td><input type="checkbox" data-id="${s.id}"${shopOff.has(s.id) ? "" : " checked"}></td>` +
+      `<td>${prettyId(s.id)}</td><td>${s.npc.replace(" (NPC)", "")}</td><td>${where(s.where)}</td>` +
+      `<td class="num">${fmt(s.cost)}</td><td class="num">${fmt(s.value)}</td><td class="num">${(s.value / s.cost).toFixed(2)}×</td>` +
+      `<td>${s.src === "bazaar" ? `bazaar, 64/slot, ~${Math.round(s.perDay).toLocaleString()}/day` : `auction, 1/slot, ~${s.perDay}/day`}</td>` +
+      `<td>${why ? `<span class="why">${why}</span>` : (s.req || []).length ? "unlocked ✓" : ""}</td></tr>`;
+  }).join("");
+}
+
+const catalogReady = getJSON("data/npc_shop.json").then((d) => {
+  CATALOG = d.items.slice().sort((a, b) => b.value / b.cost - a.value / a.cost);
+  CATALOG_DATE = d.built;
+  $("shopDate").textContent = d.built;
+  renderShop();
+}).catch(() => { $("shopCount").textContent = "list failed to load"; });
+
+// the ticked list, plus the "add or override" item
+function activeShop() {
+  // at most one copy of an auction item per 5 daily sales, so you aren't stuck listing a pile of them
+  const shop = CATALOG.filter(usable)
+    .map((s) => ({ ...s, maxCopies: s.src === "bazaar" ? SLOTS : Math.max(1, Math.min(SLOTS, Math.floor(s.perDay / 5))) }));
+  const id = ($("sinkId").value || "").trim().toUpperCase().replace(/\s+/g, "_"), cost = Number($("sinkCost").value) || 0;
+  if ($("sinkOn").checked && id && cost > 0) {
+    const i = shop.findIndex((s) => s.id === id);
+    if (i >= 0) shop[i] = { ...shop[i], cost };
+    else if (!CATALOG.some((s) => s.id === id)) shop.push({ id, npc: "the NPC you named", where: "", cost, value: 0, src: "", perDay: 1, maxCopies: SLOTS });
+  }
+  return shop;
 }
 
 async function run(source) {
@@ -231,10 +412,15 @@ async function run(source) {
     const typedCoins = parseCoins($("coins").value);
     if (typedCoins !== null) p.coins = typedCoins;
     if (p.apiOff) log("This player's inventory API is off, so only sacks and coins could be read.");
-    const sink = { id: "TITANIC_EXP_BOTTLE", cost: $("sinkOn").checked ? Number($("sinkCost").value) || 0 : 0 };
-    await m.load(Object.keys(p.holdings).concat(tierParents(p.holdings, up), [sink.id]), log);
-    const pick = bestSlots(m, p.holdings, p.coins, up, sink);
-    render(m, p.name, pick, p.coins, p.soulbound, p.holdings);
+    await catalogReady;
+    UNLOCKS = p.unlocks || null;
+    renderShop();
+    const shop = activeShop();
+    for (const s of shop) if (!(s.id in bz) && s.value > 0) m.cache.set(s.id, s.value); // snapshot auction price
+    await m.load(Object.keys(p.holdings).concat(tierParents(p.holdings, up), shop.map((s) => s.id)), log);
+    const sellRest = $("sellRest").checked;
+    const res = plan(m, p.holdings, p.coins, up, shop, sellRest);
+    render(m, p.name, res, p.coins, p.soulbound, p.holdings, sellRest);
     log(p.apiOff ? $("status").textContent : `Done. Prices as of ${new Date(bzRaw.lastUpdated).toLocaleString()}.`);
   } catch (e) {
     log("Error: " + e.message);
@@ -250,8 +436,25 @@ $("form").addEventListener("submit", (ev) => {
   if ($("remember").checked) localStorage.setItem("hypixelKey", key); else localStorage.removeItem("hypixelKey");
   localStorage.setItem("username", user);
   localStorage.setItem("coins", $("coins").value.trim());
+  localStorage.setItem("sellRest", $("sellRest").checked ? "1" : "0");
+  localStorage.setItem("sink", JSON.stringify({ id: $("sinkId").value, cost: $("sinkCost").value, on: $("sinkOn").checked }));
+  localStorage.setItem("shopOff", JSON.stringify([...shopOff]));
   run((log) => readBingoProfile(user, key, log));
 });
+
+const saveShop = () => { localStorage.setItem("shopOff", JSON.stringify([...shopOff])); renderShop(); };
+$("shopRows").addEventListener("change", (ev) => {
+  const id = ev.target && ev.target.dataset && ev.target.dataset.id;
+  if (!id) return;
+  if (ev.target.checked) shopOff.delete(id); else shopOff.add(id);
+  saveShop();
+});
+$("minDaily").value = localStorage.getItem("minDaily") || "10";
+$("minDaily").addEventListener("input", () => { localStorage.setItem("minDaily", $("minDaily").value); renderShop(); });
+$("onlyUnlocked").checked = localStorage.getItem("onlyUnlocked") !== "0";
+$("onlyUnlocked").addEventListener("change", () => { localStorage.setItem("onlyUnlocked", $("onlyUnlocked").checked ? "1" : "0"); renderShop(); });
+$("shopAll").addEventListener("click", () => { shopOff.clear(); saveShop(); });
+$("shopNone").addEventListener("click", () => { CATALOG.forEach((s) => shopOff.add(s.id)); saveShop(); });
 
 $("demo").addEventListener("click", () => run(async () => ({
   name: "Demo player",
@@ -264,3 +467,8 @@ const saved = localStorage.getItem("hypixelKey");
 if (saved) { $("key").value = saved; $("remember").checked = true; }
 $("user").value = localStorage.getItem("username") || "";
 $("coins").value = localStorage.getItem("coins") || "";
+$("sellRest").checked = localStorage.getItem("sellRest") !== "0";
+try {
+  const sk = JSON.parse(localStorage.getItem("sink") || "null");
+  if (sk) { $("sinkId").value = sk.id; $("sinkCost").value = sk.cost; $("sinkOn").checked = sk.on; }
+} catch (_) {}

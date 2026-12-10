@@ -26,7 +26,7 @@ How the pick works:
 
 Only needs `requests`.
 """
-import argparse, base64, gzip, io, json, os, struct, sys, time, zipfile
+import argparse, base64, gzip, io, json, os, re, struct, sys, time, zipfile
 
 import requests
 
@@ -298,6 +298,74 @@ def leaderboard(bz, top=40, min_weekly=2000):
         print(f"{k:40s} {q['sellPrice']:>14,.0f} each = {v/1e6:9.1f}M per slot  ({q['sellMovingWeek']:,.0f}/week)")
 
 
+NPC_SHOP_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "data", "npc_shop.json")
+PET_TIERS = ["COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "MYTHIC"]
+
+
+def npc_shop_catalog(neu, bz, meta, min_ratio=0.75, min_daily=1, log=print):
+    """Every coins-only NPC shop offer whose item is worth at least min_ratio x its cost on main.
+
+    Bazaar items use the live instant-sell price; everything else uses Coflnet's median auction sale
+    (snapshot), kept only if it sells at least min_daily times a day so the price is real.
+    Soulbound items are dropped, since they can't leave the Bingo profile."""
+    offers = {}
+    for npc_id, j in neu.items():
+        for r in j.get("recipes") or []:
+            if r.get("type") != "npc_shop":
+                continue
+            cost = r.get("cost") or []
+            if len(cost) != 1 or not cost[0].startswith("SKYBLOCK_COIN:"):
+                continue  # needs tokens, motes, other items, ...
+            coins = float(cost[0].split(":")[1])
+            if coins <= 0:
+                continue  # free one-off rewards, not purchases
+            rid, n = (r["result"].rsplit(":", 1) + ["1"])[:2] if ":" in r["result"] else (r["result"], "1")
+            try:
+                n = int(float(n)) or 1
+            except ValueError:
+                continue
+            if ";" in rid:
+                base, _, tier = rid.partition(";")
+                disp = re.sub("§.", "", (neu.get(rid) or {}).get("displayname", ""))
+                if tier.isdigit() and int(tier) < 6 and "[Lvl" in disp:
+                    rid = f"PET_{base}|{PET_TIERS[int(tier)]}"
+                elif base.startswith("ATTRIBUTE_SHARD_") and disp.endswith(" Shard"):
+                    rid = "SHARD_" + disp[:-6].upper().replace(" ", "_")  # Crocodile Shard -> SHARD_CROCODILE (bazaar id)
+                else:
+                    continue  # leveled variants (shards, books) are priced per level elsewhere
+            each = coins / n
+            name = re.sub("§.", "", j.get("displayname") or npc_id)
+            if rid not in offers or each < offers[rid]["cost"]:
+                offers[rid] = {"id": rid, "npc": name, "where": j.get("island") or "", "cost": each}
+    log(f"{len(offers)} coins-only NPC offers")
+    out, todo = [], []
+    for o in offers.values():
+        if meta.get(o["id"], {}).get("soulbound"):
+            continue
+        if o["id"] in bz:
+            v = bz[o["id"]]["sellPrice"]
+            if v >= min_ratio * o["cost"] and bz[o["id"]]["sellMovingWeek"] >= 7 * min_daily:
+                out.append({**o, "value": round(v, 1), "src": "bazaar", "stack": 64,
+                            "perDay": round(bz[o["id"]]["sellMovingWeek"] / 7, 1)})
+        else:
+            todo.append(o)
+    for i, o in enumerate(todo, 1):
+        if i % 25 == 0:
+            log(f"  auction prices {i}/{len(todo)}")
+        tag = o["id"]
+        if "|" in tag:
+            t, tier = tag.split("|"); tag = f"{t}?Rarity={tier}"
+        med, vol = ah_median(tag)
+        if med >= min_ratio * o["cost"] and med > 0 and vol >= min_daily:
+            out.append({**o, "value": med, "src": "auction", "stack": 1, "perDay": round(vol, 1)})
+    for o in out:  # Hypixel's item requirements (skill / slayer / HotM / garden level); the shops gate on them too
+        req = meta.get(o["id"], {}).get("requirements")
+        if req:
+            o["req"] = req
+    out.sort(key=lambda x: x["value"] - x["cost"], reverse=True)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("username", nargs="?")
@@ -309,11 +377,19 @@ def main():
     ap.add_argument("--rank", action="store_true")
     ap.add_argument("--rebuild-recipes", action="store_true",
                     help="rebuild docs/data/compress.json from the NEU repo and use it")
+    ap.add_argument("--rebuild-npc-shop", action="store_true",
+                    help="rebuild docs/data/npc_shop.json: NPC items worth buying on Bingo to carry (takes minutes)")
     a = ap.parse_args()
 
     bz = load_bazaar()
     if a.rank:
         return leaderboard(bz)
+    if a.rebuild_npc_shop:
+        cat = npc_shop_catalog(load_neu(), bz, load_item_meta())
+        with open(NPC_SHOP_JSON, "w") as f:
+            json.dump({"built": time.strftime("%Y-%m-%d"), "items": cat}, f, separators=(",", ":"))
+        print(f"Wrote {NPC_SHOP_JSON} ({len(cat)} items).")
+        return
     if a.rebuild_recipes:
         up = compression_map(load_neu(), bz)
         with open(COMPRESS_JSON, "w") as f:

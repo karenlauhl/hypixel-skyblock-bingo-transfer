@@ -49,6 +49,9 @@ Other modes:
 2. It prices each item as it would sell on a main profile. That's the bazaar instant-sell price, or else **Coflnet's median auction sale price**. It doesn't use lowest BIN, because thin listings inflate it.
 3. For every item, it considers each compression tier from the [NEU repo](https://github.com/NotEnoughUpdates/NotEnoughUpdates-REPO) recipes. Compressing saves slots but can lose value. For example, raw Mutton is currently worth more than Enchanted Mutton.
 4. Leftover coins become **Titanic Experience Bottles**. The Mage Emissary on the Crimson Isle sells them to the Mage faction for 750k minus up to 20% with reputation. They sell for about 585k on the bazaar and fit 64 to a slot, so every Bingo coin is worth about 0.82 to 0.97 coins on main.
+   On the website, coins go further: `docs/data/npc_shop.json` lists every coins-only NPC item (from the NEU repo) that is worth at least 0.75× its cost on main, and the planner picks the best mix of them to buy.
+   Untick the ones you haven't unlocked. With "sell everything I don't carry", every item you don't carry is sold to an NPC on Bingo (at its `npc_sell_price`) and those coins are spent too.
+   Rebuild the list with `python bingo_transfer.py --rebuild-npc-shop`. That takes a few minutes, because Coflnet is rate-limited. The command line still uses Titanic bottles only.
 5. A group knapsack picks the tiers and stacks so the 10 slots hold the most value.
 
 ## What tends to be worth carrying (prices from 10 Dec 2026)
@@ -63,6 +66,18 @@ Other modes:
 | Enchanted Wet Sponge | Fishing sponge, compressed | 487k | 31M |
 | Enchanted Diamond Block | Diamonds, compressed | 202k | 12.9M |
 | Hydra Heart / Tarantula Silk / Chili Pepper | Fishing / slayer / Crimson Isle | 300k / 213k / 164k | 19M / 13.6M / 10.5M |
+
+**NPC items that turn Bingo coins into more coins on main**, as of 10 Dec 2026 (full list in `docs/data/npc_shop.json`):
+| Item | NPC (island) | Cost | Worth on main | Return |
+|------|--------------|-----:|--------------:|-------:|
+| Gecko Shard | Kiara (Galatea) | 600k | 762k (bazaar, ~1,200/day) | 1.27× |
+| Wolverine Shard | Sanger (`foraging_3` in NEU) | 750k | 905k (bazaar, ~500/day) | 1.21× |
+| Abiphone Flip+ Clockwork | Udel (Crimson Isle) | 100M | 129M (auction, ~1/day) | 1.29× |
+| Abiphone XI / XII | Udel (Crimson Isle) | 0.5–1M | 2.0–2.3M (auction) | 2–4× |
+| Titanic Experience Bottle | Mage Emissary (Crimson Isle) | 712.5k | 585k (bazaar) | 0.82× |
+
+There are also many cheap gear and misc items that sell for 50–950k on the auction house: Bartender mixins, Zog pet items, Rosetta and Celeste armour, travel scrolls. They're only worth it when you have spare slots.
+Auction medians can include upgraded copies, so treat the cheap gear prices as optimistic.
 
 Long shots worth carrying if they drop: Judgement Core (about 99M), Warden Heart (about 44M).
 

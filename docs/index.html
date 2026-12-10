@@ -25,12 +25,38 @@
       <label>Coins on Bingo (purse + bank; leave blank to read from the API)
         <input id="coins" type="text" inputmode="decimal" placeholder="e.g. 15000000 or 15m" spellcheck="false">
       </label>
+      <label class="check"><input type="checkbox" id="sellRest" checked> Plan as if I sell everything I don't carry to NPCs first (more coins for Titanic bottles)</label>
       <details>
-        <summary>Leftover coins</summary>
-        <p>Coins don't transfer. The planner turns leftover coins into Titanic Experience Bottles from the Mage Emissary (Crimson Isle, Mage faction).
-          They sell for about 585k on the bazaar, and 64 fit in one slot.</p>
-        <label class="check"><input type="checkbox" id="sinkOn" checked> Convert leftover coins to Titanic bottles</label>
-        <label>Your price per bottle (750k, minus up to 20% with Mage reputation)
+        <summary>What you can buy on Bingo with your coins (<span id="shopCount">loading…</span>)</summary>
+        <p>Coins don't transfer, so the planner spends them at NPCs on items that sell well on main.
+          The list below has every coins-only NPC item whose main-profile price is at least 0.75× its cost
+          (from the NEU repo; bazaar prices are live, auction prices are a <a href="https://sky.coflnet.com">Coflnet</a> median from <span id="shopDate">?</span>).
+          <b>Untick anything you can't buy</b>: an island you haven't unlocked (Galatea, Crimson Isle, Dwarven Mines…), a faction or reputation you don't have, or a shop that needs a quest first.
+          Auction items with few sales are risky. A few odd sales can push the median up, and many Bingo players may sell the same cheap NPC items when the event ends.
+          So the planner skips auction items below the minimum here and plans at most one copy per 5 daily sales.</p>
+        <label class="check"><input type="checkbox" id="onlyUnlocked" checked> Only buy what my Bingo profile shows I've unlocked</label>
+        <p>The check uses your profile's skill levels, slayer levels, Heart of the Mountain, Crimson Isle faction and the islands you've been to.
+          Locked items show why ("needs Wolf Slayer 8 (you: 3)"). Before you plan, and in the demo, nothing is known, so nothing is blocked.
+          Some shops have quest or reputation gates the API doesn't show, so still untick anything you know you can't buy.</p>
+        <label>Skip auction items that sell fewer than this many per day
+          <input id="minDaily" type="number" value="10" min="0" step="1">
+        </label>
+        <div class="buttons">
+          <button type="button" id="shopAll" class="ghost">Tick all</button>
+          <button type="button" id="shopNone" class="ghost">Untick all</button>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead><tr><th></th><th>Item</th><th>NPC</th><th>Where</th><th class="num">Cost</th><th class="num">Worth on main</th><th class="num">Return</th><th>Sells on</th><th>Unlock</th></tr></thead>
+            <tbody id="shopRows"></tbody>
+          </table>
+        </div>
+        <p>Add an item that isn't on the list, or change an item's price (e.g. Titanic Experience Bottle: 750k minus up to 20% with Mage reputation):</p>
+        <label class="check"><input type="checkbox" id="sinkOn" checked> Use this item and price</label>
+        <label>Item ID (as on the bazaar or auction house)
+          <input id="sinkId" value="TITANIC_EXP_BOTTLE" spellcheck="false">
+        </label>
+        <label>Your price per item
           <input id="sinkCost" type="number" value="712500" step="2500">
         </label>
       </details>
@@ -49,10 +75,10 @@
         <tbody id="slots"></tbody>
       </table>
       <p id="soulbound" class="muted"></p>
-      <h2>Left behind (top 25)</h2>
-      <p class="muted">Sell these to NPCs on Bingo before it ends, then run again. More coins means more Titanic bottles.</p>
+      <h2>Left behind</h2>
+      <p class="muted">Sell these to NPCs on Bingo before it ends. The coins go into Titanic bottles.</p>
       <table>
-        <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Value on main</th></tr></thead>
+        <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Value on main</th><th class="num">NPC sells for</th></tr></thead>
         <tbody id="rest"></tbody>
       </table>
     </section>
